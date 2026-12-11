@@ -1,0 +1,49 @@
+{
+  "name": "dsh-source-ledger",
+  "version": "0.1.0",
+  "description": "给模型一张「来源台账」：每轮在对话尾部注入一条极短消息，写明本轮用户亲口说了哪几条、其余 user 角色消息都是系统注入、注入里转述的旧消息属于历史——专治压缩之后把两天前的旧问题当成当前任务。",
+  "type": "module",
+  "main": "lib/index.js",
+  "license": "MIT",
+  "author": "wuuuuu123-32",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wuuuuu123-32/dsh-source-ledger.git"
+  },
+  "homepage": "https://github.com/wuuuuu123-32/dsh-source-ledger#readme",
+  "bugs": {
+    "url": "https://github.com/wuuuuu123-32/dsh-source-ledger/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "plugin",
+    "context",
+    "compression",
+    "provenance"
+  ],
+  "exports": {
+    ".": "./lib/index.js",
+    "./ledger": "./lib/ledger.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/",
+    "cordis.patch.yml",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/ledger.test.mjs && node test/collect.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
