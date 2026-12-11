@@ -133,7 +133,7 @@ function main() {
     if (event.type === 'turn/start') {
       current = event.data?.turn;
       if (typeof current === 'number' && !turns.has(current)) {
-        turns.set(current, { real: 0, injected: 0, compressSteps: [], realTexts: [] });
+        turns.set(current, { real: 0, injected: 0, own: 0, compressSteps: [], realTexts: [] });
       }
       continue;
     }
@@ -146,6 +146,10 @@ function main() {
         bucket.real += 1;
         const text = textOf(event.data);
         if (text) bucket.realTexts.push(text);
+      } else if (kind === 'source-ledger') {
+        // 插件自己上一次的注入：插件侧刻意不计入注入统计（否则台账会自己把自己越数越多），
+        // 回放也必须同样排除，否则两边永远差「本轮已注入次数」那么多条。
+        bucket.own += 1;
       } else {
         bucket.injected += 1;
       }
@@ -167,7 +171,7 @@ function main() {
     const bucket = turns.get(turn);
 
     console.log(`──────── turn ${turn} ────────`);
-    console.log(`事件流统计: 真人 ${bucket.real} 条 / 注入 ${bucket.injected} 条 / 压缩步 ${bucket.compressSteps.join(',') || '无'}`);
+    console.log(`事件流统计: 真人 ${bucket.real} 条 / 注入 ${bucket.injected} 条 / 自己注入 ${bucket.own} 条 / 压缩步 ${bucket.compressSteps.join(',') || '无'}`);
 
     if (!facts) {
       console.log('collectTurnFacts 返回 null（读不到本轮边界，按设计应静默跳过）');

@@ -59,13 +59,35 @@ test('同轮连发：三条真人消息全部列出，不只看最后一条', ()
   assert.ok(text.includes('我要问的是第四题不是第三题'), 'CE2：纠正条件不能被丢掉');
 });
 
-test('同轮连发超过 6 条：列出 6 条并明示还有剩余', () => {
+test('同轮连发超过 6 条：保留首条与最新的几条，中间明示省略', () => {
   const real = Array.from({ length: 9 }, (_, i) => ({ text: `第 ${i + 1} 条要求` }));
   const text = renderLedger({ turn: 5, real, injected: { total: 1, byKind: { skill: 1 } } });
   assert.ok(text.includes('共 9 条'));
-  assert.ok(text.includes('另有 3 条未列出，仍属本轮'), '不能静默丢弃');
-  assert.ok(text.includes('第 6 条要求'));
-  assert.ok(!text.includes('第 7 条要求'));
+  assert.ok(text.includes('中间省略 3 条，仍属本轮'), '不能静默丢弃');
+  assert.ok(text.includes('第 1 条要求'), '首条给出原始意图');
+  assert.ok(text.includes('第 9 条要求'), 'CE7：最新的纠正必须保留，不能只留前 6 条');
+  // 保留首条 + 最新 5 条，被省略的是第 2~4 条
+  assert.ok(!text.includes('第 3 条要求'), '中间的被省略');
+});
+
+test('CE6：纯图片消息也算一条真人消息，并标出来', () => {
+  const text = renderLedger({
+    turn: 6,
+    real: [{ text: '', hasImage: true }],
+    injected: { total: 0, byKind: {} },
+  });
+  assert.ok(text.includes('共 1 条'));
+  assert.ok(text.includes('用户发来图片，无文字'));
+});
+
+test('CE6：文字 + 图片的消息要标「附图片」', () => {
+  const text = renderLedger({
+    turn: 6,
+    real: [{ text: '这题选什么', hasImage: true }],
+    injected: { total: 0, byKind: {} },
+  });
+  assert.ok(text.includes('这题选什么'));
+  assert.ok(text.includes('（附图片）'));
 });
 
 /* ------------------------------------------------------------------ *
@@ -170,30 +192,106 @@ test('注入决策：同一个压缩点不会重复触发', () => {
 });
 
 test('注入决策：步数间隔与每轮上限都生效', () => {
-  // 差 8 步才够（step 13 - 5 = 8）
+  // 步距够、时间也够才注入（CE10：两个条件都要满足）
+  const now = 2_000_000_000;
   assert.equal(
-    decideInjection({ turn: 9, step: 13, lastInjectedTurn: 9, lastInjectedStep: 5, minStepGap: 8 }).inject,
+    decideInjection({
+      turn: 9, step: 13, lastInjectedTurn: 9, lastInjectedStep: 5, injectedThisTurn: 2,
+      lastInjectedAt: now - 700_000, now, minStepGap: 8, minIntervalMs: 600000,
+    }).inject,
     true,
   );
   assert.equal(
-    decideInjection({ turn: 9, step: 12, lastInjectedTurn: 9, lastInjectedStep: 5, minStepGap: 8 }).inject,
+    decideInjection({
+      turn: 9, step: 12, lastInjectedTurn: 9, lastInjectedStep: 5, injectedThisTurn: 2,
+      lastInjectedAt: now - 700_000, now, minStepGap: 8, minIntervalMs: 600000,
+    }).inject,
     false,
   );
   assert.equal(
-    decideInjection({ turn: 9, step: 30, lastInjectedTurn: 9, lastInjectedStep: 1, injectedThisTurn: 6 }).reason,
+    decideInjection({
+      turn: 9, step: 30, lastInjectedTurn: 9, lastInjectedStep: 1, injectedThisTurn: 6,
+      lastInjectedAt: now - 700_000, now,
+    }).reason,
     'turn-cap',
   );
 });
 
-test('注入决策：时间间隔兜底（跨轮次长会话）', () => {
+test('CE10：步距够但时间不够时不注入（10 分钟不能被步距绕过）', () => {
+  const now = 1_000_000_000;
+  // 真实日志复现：12:34:39 注入后，12:35:21（41 秒后）因 step-gap 又注了一次
+  const verdict = decideInjection({
+    turn: 2, step: 243, lastInjectedTurn: 2, lastInjectedStep: 235,
+    injectedThisTurn: 3,
+    lastInjectedAt: now - 41_000, now, minStepGap: 8, minIntervalMs: 600000,
+  });
+  assert.equal(verdict.inject, false);
+  assert.equal(verdict.reason, 'throttled');
+});
+
+test('CE10：压缩补注不被 10 分钟节流挡住（否则压缩后整段没有台账）', () => {
+  const now = 1_000_000_000;
+  const verdict = decideInjection({
+    turn: 20, step: 6,
+    lastInjectedTurn: 20, lastInjectedStep: 5,
+    injectedThisTurn: 2,
+    lastInjectedAt: now - 5_000,
+    now, minStepGap: 8, minIntervalMs: 600000,
+    lastCompressStep: 6, lastInjectedCompressStep: 5,
+  });
+  assert.equal(verdict.inject, true);
+  assert.equal(verdict.reason, 'after-compress');
+});
+
+test('CE8：额度用尽后压缩仍必须补注（压缩补注优先于每轮上限）', () => {
+  const verdict = decideInjection({
+    turn: 7, step: 42,
+    lastInjectedTurn: 7, lastInjectedStep: 41,
+    injectedThisTurn: 6,
+    lastCompressStep: 42, lastInjectedCompressStep: 41,
+  });
+  assert.equal(verdict.inject, true);
+  assert.equal(verdict.reason, 'after-compress');
+});
+
+test('压缩补注总额度封顶：连续压缩不会无限注入（2026-12-11 实测 30 步 → 30 次）', () => {
+  // 病态场景：每步都压缩、每步都想补注。额度封顶在 maxPerTurn × compressQuotaFactor = 12。
+  let injected = 0;
+  let lastInjectedStep = null;
+  let lastInjectedCompressStep = null;
+  for (let step = 1; step <= 30; step += 1) {
+    const verdict = decideInjection({
+      turn: 1, step,
+      lastInjectedTurn: 1, lastInjectedStep, injectedThisTurn: injected,
+      lastCompressStep: step, lastInjectedCompressStep,
+      now: 1_000_000_000 + step * 60_000,
+      maxPerTurn: 6, minStepGap: 8, minIntervalMs: 600000, compressQuotaFactor: 2,
+    });
+    if (verdict.inject) {
+      injected += 1;
+      lastInjectedStep = step;
+      lastInjectedCompressStep = step;
+    }
+  }
+  assert.equal(injected, 12, '连续压缩时注入次数应封顶在 12 次');
+});
+
+test('CE9：本轮还没注入过时，非第 1 步也要补上（首步读不到不能拖垮整轮）', () => {
+  const verdict = decideInjection({
+    turn: 5, step: 3, lastInjectedTurn: 4, lastInjectedStep: 9, injectedThisTurn: 0,
+  });
+  assert.equal(verdict.inject, true);
+  assert.equal(verdict.reason, 'first-of-turn');
+});
+
+test('常规节流：步距与时间都够才按 step-gap 注入', () => {
   const now = 1_000_000_000;
   assert.equal(
-    decideInjection({ turn: 20, step: 3, lastInjectedAt: now - 600_001, now, minIntervalMs: 600000 }).inject,
-    true,
-  );
-  assert.equal(
-    decideInjection({ turn: 20, step: 3, lastInjectedAt: now - 1000, now, minIntervalMs: 600000 }).inject,
-    false,
+    decideInjection({
+      turn: 20, step: 33, lastInjectedTurn: 20, lastInjectedStep: 25, injectedThisTurn: 2,
+      lastInjectedAt: now - 600_001, now, minIntervalMs: 600000, minStepGap: 8,
+    }).reason,
+    'step-gap',
   );
 });
 
@@ -219,6 +317,18 @@ test('短指代识别：只认真正的空指代', () => {
     assert.equal(isShortReference(word), true, `${word} 应判为短指代`);
   }
   for (const word of ['继续解释第四题', '好，那第五题呢', '']) {
+    assert.equal(isShortReference(word), false, `${word} 不应判为短指代`);
+  }
+});
+
+test('短指代识别：连打多遍仍算短指代（前缀剥离要最长优先）', () => {
+  // 2026-12-11 实测撞到：Set 迭代是插入顺序，`好` 排在 `好的` 前面，
+  // 「好的好的好的」先剥掉单字 `好`、剩 `的好的好的` 就剥不动，被误判成「有实质」。
+  for (const word of ['好的好的好的', '继续继续继续继续继续继续', '嗯嗯嗯', '行吧行吧']) {
+    assert.equal(isShortReference(word), true, `${word} 应判为短指代`);
+  }
+  // 剥不干净就说明有实质内容，不能过度剥离
+  for (const word of ['好的我知道了', '开始吧']) {
     assert.equal(isShortReference(word), false, `${word} 不应判为短指代`);
   }
 });

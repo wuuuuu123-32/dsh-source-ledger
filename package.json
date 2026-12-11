@@ -1,6 +1,6 @@
 {
   "name": "dsh-source-ledger",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "给模型一张「来源台账」：每轮在对话尾部注入一条极短消息，写明本轮用户亲口说了哪几条、其余 user 角色消息都是系统注入、注入里转述的旧消息属于历史——专治压缩之后把两天前的旧问题当成当前任务。",
   "type": "module",
   "main": "lib/index.js",

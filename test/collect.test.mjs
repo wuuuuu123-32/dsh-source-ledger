@@ -16,7 +16,6 @@ import {
   realFromDecision,
   sessionHead,
 } from '../lib/index.js';
-
 /** 用事件数组造一个假 session（seq 用 getter，数组追加后自动跟随）。 */
 function fakeSession(events) {
   return {
@@ -130,6 +129,38 @@ test('collectTurnFacts：空文本的 user/message 不算真人请求', () => {
   assert.equal(facts.real.length, 0);
 });
 
+test('CE6：纯图片的 user/message 要算一条真人消息', () => {
+  const session = fakeSession([
+    turnStart(3),
+    {
+      type: 'user/message',
+      data: {
+        role: 'user',
+        content: [{ type: 'image', source: { type: 'base64', mediaType: 'image/png', data: 'xx' } }],
+        source: { kind: 'user', form: 'prompt' },
+      },
+    },
+  ]);
+  const facts = collectTurnFacts(session, 3);
+  assert.equal(facts.real.length, 1);
+  assert.equal(facts.real[0].hasImage, true);
+});
+
+test('CE11：区间里有一条读不到时整体返回 null，不生成残缺台账', () => {
+  const events = [turnStart(5), userMsg('解释第五题'), userMsg('时间上下文', 'time-context')];
+  const session = {
+    get seq() {
+      return events.length;
+    },
+    eventAt(index) {
+      // 模拟中间某条事件读失败
+      if (index === 2) return undefined;
+      return events[index];
+    },
+  };
+  assert.equal(collectTurnFacts(session, 5), null, '宁可这一步不注入，也不能断言错误事实');
+});
+
 /* ------------------------------------------------------------------ *
  * findPreviousSubstantive
  * ------------------------------------------------------------------ */
@@ -155,6 +186,37 @@ test('findPreviousSubstantive：没有更早的实质请求时返回 null', () =
   assert.equal(findPreviousSubstantive(session, 2), null);
 });
 
+test('CE12：上一轮是「解这题」+ 图片时，锚点要指向它而不是更早的长请求', () => {
+  const session = fakeSession([
+    turnStart(20),
+    userMsg('把整章复习计划从头到尾重新安排一遍，每天都要有练习和答案'),
+    turnStart(21),
+    {
+      type: 'user/message',
+      data: {
+        role: 'user',
+        content: [{ type: 'image', source: { type: 'base64', mediaType: 'image/png', data: 'xx' } }],
+        source: { kind: 'user', form: 'prompt' },
+      },
+    },
+    turnStart(22),
+    userMsg('继续'),
+  ]);
+  const prev = findPreviousSubstantive(session, 22);
+  assert.ok(prev);
+  assert.equal(prev.turn, 21, '图片本身就是实质内容');
+});
+
+test('CE12：一串「继续」不算实质请求', () => {
+  const session = fakeSession([
+    turnStart(1),
+    userMsg('继续继续继续继续继续继续'),
+    turnStart(2),
+    userMsg('继续'),
+  ]);
+  assert.equal(findPreviousSubstantive(session, 2), null);
+});
+
 /* ------------------------------------------------------------------ *
  * realFromDecision
  * ------------------------------------------------------------------ */
@@ -166,6 +228,19 @@ test('realFromDecision：只认 source.kind === "user"', () => {
   ];
   assert.deepEqual(realFromDecision(messages).map((item) => item.text), ['真人的话']);
   assert.deepEqual(realFromDecision(undefined), []);
+});
+
+test('realFromDecision：纯图片的真人消息也要带出来', () => {
+  const messages = [
+    {
+      role: 'user',
+      content: [{ type: 'image', source: { type: 'base64', mediaType: 'image/png', data: 'xx' } }],
+      source: { kind: 'user' },
+    },
+  ];
+  const out = realFromDecision(messages);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].hasImage, true);
 });
 
 /* ------------------------------------------------------------------ *
